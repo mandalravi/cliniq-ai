@@ -1,0 +1,686 @@
+/**
+ * Repository Tree & File-Level Documentation Catalog for ClinIQ AI.
+ *
+ * Feature Overview:
+ * Encodes the complete hierarchical project structure derived from the ClinIQ AI
+ * 4-Sprint Implementation Plan (`IMPLEMENTATION_PLAN_a8cbf8ba.md`). Every directory
+ * and file across `backend/`, `data/`, `infra/`, `prompts/`, `frontend/`, and root
+ * documentation/config files includes its sprint milestone, architectural layer,
+ * purpose, responsibilities, data contracts, dependencies, and verification commands.
+ *
+ * Use Cases:
+ * 1. Interactive Directory Exploration: Powers the collapsible file tree and search/
+ *    sprint/layer filters in `FileTreeExplorer.tsx`.
+ * 2. Deep File Inspection: Supplies structured technical documentation for the
+ *    currently selected file in `FileDetailInspector.tsx`.
+ * 3. Cross-Reference Navigation: Allows users clicking architecture nodes, API routes,
+ *    or detection rules to jump directly to the governing file in the repository tree.
+ * 4. Automated Markdown Generation: Serves as the structured source for generating
+ *    `PROJECT_STRUCTURE.md`.
+ */
+
+import { ProjectFileNode, ProjectLayer } from '../types/projectDocs';
+
+/**
+ * Complete hierarchical representation of the ClinIQ AI monorepo structure.
+ */
+export const PROJECT_TREE_DATA: ProjectFileNode[] = [
+  {
+    id: 'dir-backend',
+    name: 'backend',
+    path: 'backend/',
+    type: 'directory',
+    layer: ProjectLayer.Backend,
+    sprint: 1,
+    summary:
+      'FastAPI Python service deployed on Google Cloud Run handling CSV ingestion, PII guardrails, deterministic rules, statistical anomaly detection, Gemini 4 reasoning, and human review persistence.',
+    responsibilities: [
+      'Host REST endpoints for batch upload, analysis runs, findings queries, human reviews, and CSV/JSON exports',
+      'Enforce strict PII column rejection (HTTP 422) before staging data to GCS or BigQuery',
+      'Orchestrate BigQuery caching, gemini-decision-1 triage gating, and Gemini 4 grounded explanations',
+    ],
+    dependencies: [
+      'google-genai>=3.2.0',
+      'fastapi',
+      'uvicorn[standard]',
+      'pydantic-settings',
+      'google-cloud-bigquery',
+      'google-cloud-storage',
+      'firebase-admin',
+    ],
+    children: [
+      {
+        id: 'dir-backend-app',
+        name: 'app',
+        path: 'backend/app/',
+        type: 'directory',
+        layer: ProjectLayer.Backend,
+        sprint: 1,
+        summary: 'Core FastAPI application package containing config, routers, and domain services.',
+        responsibilities: [
+          'Separate HTTP transport routing (`routers/`) from business logic (`services/`)',
+          'Centralize Gemini 4 model identifiers and GCP runtime settings in `config.py`',
+        ],
+        children: [
+          {
+            id: 'file-backend-main',
+            name: 'main.py',
+            path: 'backend/app/main.py',
+            type: 'file',
+            layer: ProjectLayer.Backend,
+            sprint: 1,
+            summary: 'FastAPI application entrypoint configuring CORS, Firebase Auth middleware, and API routers.',
+            responsibilities: [
+              'Instantiate FastAPI app and register routers under `/api`',
+              'Configure allow-listed Firebase Authentication verification for protected routes',
+              'Expose Cloud Run container health checks and structured exception handlers',
+            ],
+            outputs: ['ASGI application served via uvicorn on Cloud Run'],
+            dependencies: ['backend/app/config.py', 'backend/app/routers/'],
+          },
+          {
+            id: 'file-backend-config',
+            name: 'config.py',
+            path: 'backend/app/config.py',
+            type: 'file',
+            layer: ProjectLayer.Backend,
+            sprint: 1,
+            summary:
+              'Centralized pydantic-settings configuration housing verified Gemini 4 model IDs, GCP project settings, and PII guardrail constants.',
+            responsibilities: [
+              'Centralize verified model IDs: `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, and `gemini-decision-1`',
+              'Load `PROJECT_ID`, `REGION`, `GCS_BUCKET`, and BigQuery dataset (`cliniq`) from environment variables without hardcoding secrets',
+              'Enforce Gemini 4 API conventions (`v1` for Gemini 4 models, `v1beta` for `gemini-decision-1` and Managed Agents)',
+            ],
+            contractSnippet: `class Settings(BaseSettings):
+    project_id: str
+    region: str = "us-central1"
+    bq_dataset: str = "cliniq"
+    gcs_bucket: str
+    model_decision: str = "gemini-decision-1"   # v1beta
+    model_explain_primary: str = "gemini-4-hydrogen"  # v1
+    model_explain_alt: str = "gemini-4-neon"          # v1
+    model_carbon: str = "gemini-4-carbon"             # v1`,
+          },
+          {
+            id: 'dir-backend-routers',
+            name: 'routers',
+            path: 'backend/app/routers/',
+            type: 'directory',
+            layer: ProjectLayer.Backend,
+            sprint: 3,
+            summary: 'FastAPI route modules exposing ingestion, run execution, findings filtering, human reviews, and report exports.',
+            responsibilities: [
+              'Validate request payloads and query filters via Pydantic schemas',
+              'Delegate data ingestion, detection, explanation, and review writes to `backend/app/services/`',
+            ],
+            children: [
+              {
+                id: 'file-router-ingest',
+                name: 'ingest.py',
+                path: 'backend/app/routers/ingest.py',
+                type: 'file',
+                layer: ProjectLayer.Backend,
+                sprint: 1,
+                summary: 'Multipart CSV upload endpoint invoking PII header guardrails and returning a staged `batch_id`.',
+                responsibilities: [
+                  'Accept `subjects.csv`, `labs.csv`, and `adverse_events.csv` uploads or trigger sample dataset load',
+                  'Surface HTTP 422 Unprocessable Entity errors immediately if forbidden PII columns are detected',
+                ],
+                inputs: ['Multipart CSV files (`subjects.csv`, `labs.csv`, `adverse_events.csv`)'],
+                outputs: ['`batch_id` and ingested row counts (60 subjects, 1,800 labs, 9 adverse events for sample)'],
+                dependencies: ['backend/app/services/ingest.py'],
+              },
+              {
+                id: 'file-router-runs',
+                name: 'runs.py',
+                path: 'backend/app/routers/runs.py',
+                type: 'file',
+                layer: ProjectLayer.Backend,
+                sprint: 3,
+                summary: 'Endpoints to execute quality runs, fetch KPI summaries, filter findings, and export JSON/CSV reports.',
+                responsibilities: [
+                  '`POST /api/runs`: Triggers detection + Gemini 4 explanation for a `batch_id`, stores summary in `cliniq.runs`, returns `run_id`',
+                  '`GET /api/runs/{id}`: Returns run status, KPIs (12 potential flags, 4 high priority, 8 for review), and executive summary',
+                  '`GET /api/runs/{id}/findings`: Filters findings by `severity`, `category`, and `subject_id`',
+                  '`GET /api/runs/{id}/report`: Returns review-ready JSON or downloadable CSV (`?format=csv`)',
+                ],
+                dependencies: [
+                  'backend/app/services/rules.py',
+                  'backend/app/services/anomaly.py',
+                  'backend/app/services/explain.py',
+                ],
+              },
+              {
+                id: 'file-router-reviews',
+                name: 'reviews.py',
+                path: 'backend/app/routers/reviews.py',
+                type: 'file',
+                layer: ProjectLayer.Backend,
+                sprint: 3,
+                summary: 'Human-in-the-loop review endpoint appending audit-trailed decisions to BigQuery.',
+                responsibilities: [
+                  '`POST /api/findings/{id}/review`: Appends `{decision, note, reviewed_by, reviewed_at}` to `cliniq.reviews`',
+                  'Validate review decisions (`Confirm`, `Dismiss`, `Needs follow-up`) and attach authenticated reviewer identity',
+                ],
+                inputs: ['`decision`, free-text `note`, authenticated reviewer context'],
+                outputs: ['Persisted review audit entry in `cliniq.reviews`'],
+              },
+            ],
+          },
+          {
+            id: 'dir-backend-services',
+            name: 'services',
+            path: 'backend/app/services/',
+            type: 'directory',
+            layer: ProjectLayer.Backend,
+            sprint: 1,
+            summary: 'Domain services implementing ingestion guardrails, deterministic rules, statistical anomaly detection, and Gemini 4 reasoning.',
+            responsibilities: [
+              'Isolate pure detection algorithms for deterministic unit testing against `data/sample/ground_truth.csv`',
+              'Encapsulate GCS staging, BigQuery reads/writes, and Gemini 4 structured JSON generation',
+            ],
+            children: [
+              {
+                id: 'file-service-ingest',
+                name: 'ingest.py',
+                path: 'backend/app/services/ingest.py',
+                type: 'file',
+                layer: ProjectLayer.Backend,
+                sprint: 1,
+                summary: 'CSV schema & PII guardrail validator, GCS raw file stager, and BigQuery loader.',
+                responsibilities: [
+                  'Reject any CSV containing forbidden direct identifier headers (`name`, `dob`, `phone`, `email`, `address`, `ssn`, `mrn`) with HTTP `422`',
+                  'Stage raw CSV files to `gs://${GCS_BUCKET}/raw/{batch_id}/` with 30-day bucket lifecycle',
+                  'Insert normalized rows into BigQuery tables `raw_subjects`, `raw_labs`, and `raw_adverse_events`',
+                ],
+                inputs: ['`subjects.csv`, `labs.csv`, `adverse_events.csv`'],
+                outputs: ['Staged GCS objects + rows in `cliniq.raw_*` BigQuery tables'],
+                verificationCommand: 'PYTHONPATH=backend:. pytest backend/tests/test_ingest.py -v',
+              },
+              {
+                id: 'file-service-rules',
+                name: 'rules.py',
+                path: 'backend/app/services/rules.py',
+                type: 'file',
+                layer: ProjectLayer.Backend,
+                sprint: 2,
+                summary: 'Deterministic clinical trial data quality rule engine detecting 8 core integrity and protocol violations.',
+                responsibilities: [
+                  'Implement `RULE_MISSING_REQUIRED`, `RULE_DUPLICATE_RECORD`, `RULE_IMPLAUSIBLE_VALUE`, and `RULE_UNIT_MISMATCH`',
+                  'Implement `RULE_MISSING_VISIT`, `RULE_AE_DATE_ORDER`, `RULE_PRE_ENROL_EVENT`, and `RULE_AE_SERIOUS_SEVERITY`',
+                  'Emit machine-readable `FindingRecord` objects containing exact `{field, value, expected, source_row}` evidence arrays',
+                ],
+                inputs: ['Structured batch tables (`raw_subjects`, `raw_labs`, `raw_adverse_events`)'],
+                outputs: ['9 deterministic findings on `data/sample/` matching `ground_truth.csv`'],
+                verificationCommand: 'PYTHONPATH=backend:. pytest backend/tests/test_detection.py -v',
+                contractSnippet: `{
+  "finding_id": "string",
+  "subject_id": "PT-1004",
+  "category": "implausible_value",
+  "rule_id": "RULE_IMPLAUSIBLE_VALUE",
+  "severity": "High",
+  "evidence": [{ "field": "hemoglobin", "value": -13.8, "expected": "> 0 g/dL", "source_row": 42 }],
+  "detection_method": "deterministic_rule",
+  "score": 1.0,
+  "status": "open"
+}`,
+              },
+              {
+                id: 'file-service-anomaly',
+                name: 'anomaly.py',
+                path: 'backend/app/services/anomaly.py',
+                type: 'file',
+                layer: ProjectLayer.Backend,
+                sprint: 2,
+                summary: 'Statistical outlier, longitudinal trend, and cross-signal clinical anomaly detector.',
+                responsibilities: [
+                  '`ANOM_ROBUST_OUTLIER`: Per-test Modified Z-Score (`0.6745 * (x - median) / MAD`) and IQR fence detection (`PT-1029` potassium = 8.4 mmol/L)',
+                  '`ANOM_CONSECUTIVE_TREND`: Detects >= 3 consecutive strictly rising lab values (`PT-1052` AST 44 -> 68 -> 96 U/L)',
+                  '`ANOM_CROSS_SIGNAL_HEPATIC`: Correlates rising ALT/AST trend (78 -> 164 -> 295 U/L) with a drug-related hepatic AE (`PT-1048`)',
+                ],
+                inputs: ['Lab time-series records + adverse event records per subject'],
+                outputs: ['3 statistical & cross-signal findings on `data/sample/` (bringing total to 12)'],
+                verificationCommand: 'PYTHONPATH=backend:. pytest backend/tests/test_detection.py -v',
+              },
+              {
+                id: 'file-service-explain',
+                name: 'explain.py',
+                path: 'backend/app/services/explain.py',
+                type: 'file',
+                layer: ProjectLayer.Backend,
+                sprint: 3,
+                summary: 'Gemini 4 explanation, `gemini-decision-1` fast triage gating, BigQuery SHA-256 caching, and citation grounding validator.',
+                responsibilities: [
+                  'Query `cliniq.explanations` using deterministic SHA-256 `cache_key` of `{rule_id, severity, evidence}` to avoid re-billing repeat runs',
+                  'Run fast triage urgency/confidence gating via `gemini-decision-1` on `v1beta` (150–250 ms, zero output tokens)',
+                  'Generate structured JSON explanations with `gemini-4-hydrogen` / `gemini-4-neon` (`v1`) using `response_schema` without custom temperature/top_p/top_k or legacy thinking_budget',
+                  'Validate every numeric literal and field name cited in `evidence_cited` and `plain_english_summary` against `finding.evidence`; reject ungrounded outputs with deterministic fallback',
+                  'Generate run-level executive summary using `/prompts/summarise_report.md`',
+                ],
+                dependencies: [
+                  'backend/app/config.py',
+                  'prompts/explain_finding.md',
+                  'prompts/summarise_report.md',
+                ],
+                verificationCommand: 'pytest backend/tests/test_explain.py',
+                contractSnippet: `{
+  "plain_english_summary": "string (<= 60 words)",
+  "why_it_may_matter": "string",
+  "confidence": "low | medium | high",
+  "suggested_next_checks": ["string"],
+  "assumptions_or_limits": "string",
+  "evidence_cited": ["string"]
+}`,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'dir-backend-tests',
+        name: 'tests',
+        path: 'backend/tests/',
+        type: 'directory',
+        layer: ProjectLayer.Tests,
+        sprint: 1,
+        summary: 'Pytest automated verification suites validating ingestion guardrails, 12-flag ground-truth recall, and Gemini citation grounding.',
+        responsibilities: [
+          'Guarantee zero regressions across PII rejection, deterministic/statistical detection, and hallucination blocking',
+        ],
+        children: [
+          {
+            id: 'file-test-ingest',
+            name: 'test_ingest.py',
+            path: 'backend/tests/test_ingest.py',
+            type: 'file',
+            layer: ProjectLayer.Tests,
+            sprint: 1,
+            summary: 'Tests HTTP 422 PII header rejection (e.g., `dob`, `name`) and valid synthetic CSV ingestion counts.',
+            responsibilities: [
+              'Verify CSV upload containing forbidden `dob` or `name` column returns HTTP 422',
+              'Verify `data/sample/*.csv` produces 60 subjects, 1,800 lab rows, and 9 AE rows',
+            ],
+            verificationCommand: 'PYTHONPATH=backend:. pytest backend/tests/test_ingest.py -v',
+          },
+          {
+            id: 'file-test-detection',
+            name: 'test_detection.py',
+            path: 'backend/tests/test_detection.py',
+            type: 'file',
+            layer: ProjectLayer.Tests,
+            sprint: 2,
+            summary: 'Asserts exact detection of all 12 ground-truth flags (4 High, 5 Medium, 3 Low) across `rules.py` and `anomaly.py`.',
+            responsibilities: [
+              'Execute rules + anomaly detectors on `data/sample/`',
+              'Assert every `(subject_id, rule_id, severity)` matches `data/sample/ground_truth.csv`',
+            ],
+            verificationCommand: 'PYTHONPATH=backend:. pytest backend/tests/test_detection.py -v',
+          },
+          {
+            id: 'file-test-explain',
+            name: 'test_explain.py',
+            path: 'backend/tests/test_explain.py',
+            type: 'file',
+            layer: ProjectLayer.Tests,
+            sprint: 3,
+            summary: 'Validates grounded JSON explanations, hallucination citation fallback, and BigQuery cache hits.',
+            responsibilities: [
+              'Test valid grounded JSON response matching schema',
+              'Test fallback activation (`is_valid=False`) when a mocked Gemini output cites an invented number',
+              'Test BigQuery `cache_key` hit prevents redundant Gemini API calls on repeat runs',
+            ],
+            verificationCommand: 'pytest backend/tests/test_explain.py',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'dir-data',
+    name: 'data',
+    path: 'data/',
+    type: 'directory',
+    layer: ProjectLayer.Data,
+    sprint: 1,
+    summary: 'Deterministic synthetic clinical trial dataset generator and seeded sample CSV outputs with planted ground truth.',
+    responsibilities: [
+      'Provide reproducible synthetic data strictly free of real patient PHI/PII',
+      'Supply ground-truth benchmarks for Sprint 2 detection verification and live judging demos',
+    ],
+    children: [
+      {
+        id: 'file-generate-synthetic',
+        name: 'generate_synthetic.py',
+        path: 'data/generate_synthetic.py',
+        type: 'file',
+        layer: ProjectLayer.Data,
+        sprint: 1,
+        summary: 'Seeded Python generator emitting 60 subjects, 1,800 labs across Weeks 0/2/4/8/12, 9 AEs, and 12 planted ground-truth anomalies.',
+        responsibilities: [
+          'Generate `PT-1001` through `PT-1060` without any forbidden direct identifiers',
+          'Plant 4 High, 5 Medium, and 3 Low quality/safety anomalies deterministically',
+          'Write `ground_truth.csv` recording expected `subject_id`, `rule_id`, and `severity` for automated testing',
+        ],
+        outputs: [
+          'data/sample/subjects.csv',
+          'data/sample/labs.csv',
+          'data/sample/adverse_events.csv',
+          'data/sample/ground_truth.csv',
+        ],
+        verificationCommand: 'python3 data/generate_synthetic.py --out data/sample',
+      },
+      {
+        id: 'dir-data-sample',
+        name: 'sample',
+        path: 'data/sample/',
+        type: 'directory',
+        layer: ProjectLayer.Data,
+        sprint: 1,
+        summary: 'Generated synthetic trial tables consumed by local tests, BigQuery seeding, and the one-click "Use sample dataset" button.',
+        responsibilities: [
+          'Store `subjects.csv` (60 rows), `labs.csv` (1,800 rows), `adverse_events.csv` (9 rows), and `ground_truth.csv` (12 flags)',
+        ],
+        children: [
+          {
+            id: 'file-sample-subjects',
+            name: 'subjects.csv',
+            path: 'data/sample/subjects.csv',
+            type: 'file',
+            layer: ProjectLayer.Data,
+            sprint: 1,
+            summary: '60 synthetic clinical trial subjects (`PT-1001` to `PT-1060`) with enrolment dates and cohort attributes.',
+            responsibilities: ['Baseline subject registry for enrolment date validation (`RULE_PRE_ENROL_EVENT`) and visit schedules'],
+          },
+          {
+            id: 'file-sample-labs',
+            name: 'labs.csv',
+            path: 'data/sample/labs.csv',
+            type: 'file',
+            layer: ProjectLayer.Data,
+            sprint: 1,
+            summary: '1,800 longitudinal lab rows spanning Weeks 0, 2, 4, 8, and 12 across hemoglobin, creatinine, glucose, potassium, ALT, and AST.',
+            responsibilities: ['Source table for missing value, duplicate, implausible, unit mismatch, missing visit, outlier, and trend checks'],
+          },
+          {
+            id: 'file-sample-ae',
+            name: 'adverse_events.csv',
+            path: 'data/sample/adverse_events.csv',
+            type: 'file',
+            layer: ProjectLayer.Data,
+            sprint: 1,
+            summary: '9 synthetic adverse event records including date inversions, pre-enrolment events, serious/mild mismatches, and hepatic AE on `PT-1048`.',
+            responsibilities: ['Source table for AE protocol integrity rules and cross-signal hepatic correlation'],
+          },
+          {
+            id: 'file-sample-gt',
+            name: 'ground_truth.csv',
+            path: 'data/sample/ground_truth.csv',
+            type: 'file',
+            layer: ProjectLayer.Data,
+            sprint: 1,
+            summary: 'Manifest documenting all 12 planted anomalies (4 High, 5 Medium, 3 Low) for automated recall assertions.',
+            responsibilities: ['Verified by `backend/tests/test_detection.py` in Sprint 2'],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'dir-infra',
+    name: 'infra',
+    path: 'infra/',
+    type: 'directory',
+    layer: ProjectLayer.Infra,
+    sprint: 1,
+    summary: 'GCP provisioning scripts, BigQuery DDL schemas/views, and Cloud Run + Firebase Hosting deployment automation.',
+    responsibilities: [
+      'Provision GCP APIs, Artifact Registry, GCS staging bucket, and BigQuery warehouse cleanly',
+      'Automate reproducible backend (Cloud Run) and frontend (Firebase Hosting) deployments',
+    ],
+    children: [
+      {
+        id: 'file-infra-setup',
+        name: 'setup.sh',
+        path: 'infra/setup.sh',
+        type: 'file',
+        layer: ProjectLayer.Infra,
+        sprint: 1,
+        summary: 'Idempotent GCP bootstrap script enabling 7 APIs, Artifact Registry (`cliniq-repo`), GCS bucket with 30-day lifecycle, and BigQuery dataset.',
+        responsibilities: [
+          'Enable `run`, `bigquery`, `storage`, `aiplatform`, `artifactregistry`, `firebase`, and `identitytoolkit` APIs',
+          'Create Artifact Registry repository `cliniq-repo` in `us-central1`',
+          'Create `${PROJECT_ID}-cliniq-staging` GCS bucket with 30-day automatic lifecycle deletion',
+          'Create BigQuery `cliniq` dataset and execute `infra/schema.sql`',
+        ],
+        verificationCommand: 'export PROJECT_ID="<YOUR_HACKATHON_PROJECT_ID>" REGION="us-central1" && bash infra/setup.sh',
+      },
+      {
+        id: 'file-infra-schema',
+        name: 'schema.sql',
+        path: 'infra/schema.sql',
+        type: 'file',
+        layer: ProjectLayer.Infra,
+        sprint: 1,
+        summary: 'BigQuery DDL defining 7 partitioned/clustered tables and 3 analytical reporting views in the `cliniq` dataset.',
+        responsibilities: [
+          'Define 7 tables: `raw_subjects`, `raw_labs`, `raw_adverse_events`, `runs`, `findings`, `explanations`, `reviews`',
+          'Define 3 reporting views: `v_findings_by_severity`, `v_findings_by_category`, `v_open_high_priority`',
+        ],
+      },
+      {
+        id: 'file-deploy-backend',
+        name: 'deploy_backend.sh',
+        path: 'infra/deploy_backend.sh',
+        type: 'file',
+        layer: ProjectLayer.Infra,
+        sprint: 4,
+        summary: 'Builds and pushes the FastAPI container to `cliniq-repo` and deploys it to Google Cloud Run.',
+        responsibilities: [
+          'Build container image for `backend/` and push to Artifact Registry',
+          'Deploy Cloud Run service with non-secret environment config and Secret Manager / runtime key binding',
+        ],
+        verificationCommand: 'bash infra/deploy_backend.sh',
+      },
+      {
+        id: 'file-deploy-frontend',
+        name: 'deploy_frontend.sh',
+        path: 'infra/deploy_frontend.sh',
+        type: 'file',
+        layer: ProjectLayer.Infra,
+        sprint: 4,
+        summary: 'Builds the React + Vite frontend bundle and deploys static assets to Firebase Hosting.',
+        responsibilities: [
+          'Run production Vite build (`npm run build`) inside `frontend/`',
+          'Deploy built bundle via Firebase CLI to Firebase Hosting',
+        ],
+        verificationCommand: 'bash infra/deploy_frontend.sh',
+      },
+    ],
+  },
+  {
+    id: 'dir-prompts',
+    name: 'prompts',
+    path: 'prompts/',
+    type: 'directory',
+    layer: ProjectLayer.Prompts,
+    sprint: 3,
+    summary: 'Version-controlled Markdown prompt templates designed for direct iteration in Google AI Studio and runtime loading by `explain.py`.',
+    responsibilities: [
+      'Enforce cautious clinical data quality language ("may indicate", "suggested next checks")',
+      'Prohibit medical diagnoses, clinical decision-making claims, or treatment recommendations',
+    ],
+    children: [
+      {
+        id: 'file-prompt-explain',
+        name: 'explain_finding.md',
+        path: 'prompts/explain_finding.md',
+        type: 'file',
+        layer: ProjectLayer.Prompts,
+        sprint: 3,
+        summary: 'Structured prompt template instructing Gemini 4 to explain an individual FindingRecord strictly from its evidence array.',
+        responsibilities: [
+          'Require <= 60 word `plain_english_summary` and grounded `evidence_cited` strings',
+          'Enforce non-diagnostic data quality phrasing and explicit `assumptions_or_limits`',
+        ],
+        dependencies: ['backend/app/services/explain.py'],
+      },
+      {
+        id: 'file-prompt-summarise',
+        name: 'summarise_report.md',
+        path: 'prompts/summarise_report.md',
+        type: 'file',
+        layer: ProjectLayer.Prompts,
+        sprint: 3,
+        summary: 'Executive run-level prompt template synthesizing themes, counts by severity/category, and top review priorities.',
+        responsibilities: [
+          'Aggregate verified run findings into an executive summary displayed on the Dashboard and Review Report screens',
+          'Highlight high-priority cross-signal risks such as `PT-1048` without asserting clinical diagnoses',
+        ],
+        dependencies: ['backend/app/services/explain.py'],
+      },
+    ],
+  },
+  {
+    id: 'dir-frontend',
+    name: 'frontend',
+    path: 'frontend/',
+    type: 'directory',
+    layer: ProjectLayer.Frontend,
+    sprint: 4,
+    summary: 'React + Vite + TypeScript + Tailwind CSS dashboard implementing all 6 human-in-the-loop review screens and UI guardrails.',
+    responsibilities: [
+      'Render persistent top banner on every route: "Concept prototype - synthetic data only. Not for clinical decision-making."',
+      'Display "AI-generated - verify with a domain expert" transparency label on every explanation card',
+      'Apply calm clinical palette: Deep Navy (#0F172A), Clinical Teal (#0D9488), White (#FFFFFF), and high-contrast severity indicators',
+    ],
+    children: [
+      {
+        id: 'dir-frontend-src',
+        name: 'src',
+        path: 'frontend/src/',
+        type: 'directory',
+        layer: ProjectLayer.Frontend,
+        sprint: 4,
+        summary: 'Frontend source tree housing the 6 core pages, shared UI guardrail components, and FastAPI client.',
+        responsibilities: ['Organize route pages cleanly under `frontend/src/pages/`'],
+        children: [
+          {
+            id: 'dir-frontend-pages',
+            name: 'pages',
+            path: 'frontend/src/pages/',
+            type: 'directory',
+            layer: ProjectLayer.Frontend,
+            sprint: 4,
+            summary: 'Six core user-facing screens powering authentication, CSV upload, analytics, findings triage, detail review, and report export.',
+            responsibilities: [
+              'Cover the entire < 3-minute live judging demo flow end to end',
+            ],
+            children: [
+              {
+                id: 'file-page-login',
+                name: 'LoginPage.tsx',
+                path: 'frontend/src/pages/LoginPage.tsx',
+                type: 'file',
+                layer: ProjectLayer.Frontend,
+                sprint: 4,
+                summary: 'Screen 1: Firebase Google Sign-In screen with explicit allow-list rejection feedback.',
+                responsibilities: ['Authenticate reviewers via Firebase Auth and block non-allow-listed emails gracefully'],
+              },
+              {
+                id: 'file-page-upload',
+                name: 'UploadPage.tsx',
+                path: 'frontend/src/pages/UploadPage.tsx',
+                type: 'file',
+                layer: ProjectLayer.Frontend,
+                sprint: 4,
+                summary: 'Screen 2: Drag-and-drop CSV upload zones, one-click "Use sample dataset", and HTTP 422 PII alert banner.',
+                responsibilities: [
+                  'Accept `subjects.csv`, `labs.csv`, and `adverse_events.csv`',
+                  'Display clear PII rejection banner when backend returns HTTP 422',
+                  'Provide one-click "Use sample dataset" trigger to launch a full run immediately',
+                ],
+              },
+              {
+                id: 'file-page-dashboard',
+                name: 'DashboardPage.tsx',
+                path: 'frontend/src/pages/DashboardPage.tsx',
+                type: 'file',
+                layer: ProjectLayer.Frontend,
+                sprint: 4,
+                summary: 'Screen 3: KPI summary strip (12 Potential flags | 4 High priority | 8 For review), breakdown charts, and Gemini executive summary.',
+                responsibilities: [
+                  'Fetch `GET /api/runs/{id}` and display KPI metrics and severity/category distributions',
+                  'Render Gemini executive summary card with AI transparency label',
+                ],
+              },
+              {
+                id: 'file-page-findings',
+                name: 'FindingsTablePage.tsx',
+                path: 'frontend/src/pages/FindingsTablePage.tsx',
+                type: 'file',
+                layer: ProjectLayer.Frontend,
+                sprint: 4,
+                summary: 'Screen 4: Sortable/filterable findings table displaying Severity, Subject ID, Category, Machine Evidence, Gemini summary, and Suggested Next Check.',
+                responsibilities: [
+                  'Query `GET /api/runs/{id}/findings` with `severity`, `category`, and `subject_id` filters',
+                  'Open `FindingDetailDrawer` when any finding row (e.g., `PT-1048`) is selected',
+                ],
+              },
+              {
+                id: 'file-page-drawer',
+                name: 'FindingDetailDrawer.tsx',
+                path: 'frontend/src/pages/FindingDetailDrawer.tsx',
+                type: 'file',
+                layer: ProjectLayer.Frontend,
+                sprint: 4,
+                summary: 'Screen 5: Slide-over review drawer with raw source row evidence, full Gemini explanation + confidence + assumptions, and human decision form.',
+                responsibilities: [
+                  'Render machine evidence table (`field`, `value`, `expected`, `source_row`) alongside grounded AI explanation',
+                  'Submit `Confirm` / `Dismiss` / `Needs follow-up` + free-text note to `POST /api/findings/{id}/review` and show audit trail',
+                ],
+              },
+              {
+                id: 'file-page-report',
+                name: 'ReviewReportPage.tsx',
+                path: 'frontend/src/pages/ReviewReportPage.tsx',
+                type: 'file',
+                layer: ProjectLayer.Frontend,
+                sprint: 4,
+                summary: 'Screen 6: Printable review-ready report view with one-click CSV download (`GET /api/runs/{id}/report?format=csv`).',
+                responsibilities: [
+                  'Compile confirmed/dismissed/follow-up decisions with reviewer audit notes for clinical QA handoff',
+                  'Trigger direct CSV report export',
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'file-root-project-structure',
+    name: 'PROJECT_STRUCTURE.md',
+    path: 'PROJECT_STRUCTURE.md',
+    type: 'file',
+    layer: ProjectLayer.Root,
+    sprint: 1,
+    summary: 'Generated repository structure reference documenting all ClinIQ AI folders, modules, schemas, rules, and deployment scripts.',
+    responsibilities: [
+      'Provide an onboarding blueprint directly aligned with `IMPLEMENTATION_PLAN_a8cbf8ba.md`',
+    ],
+  },
+  {
+    id: 'file-root-design-md',
+    name: 'Design.md',
+    path: 'Design.md',
+    type: 'file',
+    layer: ProjectLayer.Root,
+    sprint: 1,
+    summary: 'Living architecture and feature specification document maintained at the root of the application.',
+    responsibilities: [
+      'Document every feature, data module, configuration registry, and logging contract',
+    ],
+  },
+];

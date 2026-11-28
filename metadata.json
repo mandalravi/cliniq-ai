@@ -1,0 +1,8 @@
+{
+  "name": "ClinIQ AI — Project Structure Documentation",
+  "description": "Interactive project structure, architecture, schema, detection rule, and 4-sprint build documentation generated from the ClinIQ AI implementation plan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

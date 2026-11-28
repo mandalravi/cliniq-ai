@@ -1,0 +1,543 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Phase 4: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 3: Hardened Global Helper Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapSuperAdmin() {
+      return isSignedIn() && request.auth.token.email == 'super.admin@cliniq.trial';
+    }
+
+    function isSuperAdmin() {
+      return isBootstrapSuperAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'super_admin'
+      );
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function isApprovedUser() {
+      return isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/workspace_users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/workspace_users/$(request.auth.uid)).data.status == 'approved'
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (Synchronized verbatim with firebase-blueprint.json)
+    // -------------------------------------------------------------------------
+    function isValidWorkspaceUser(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'department',
+          'requestReason',
+          'role',
+          'status',
+          'approvedByUid',
+          'approvedByEmail',
+          'decisionNote',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'department',
+          'requestReason',
+          'role',
+          'status',
+          'approvedByUid',
+          'approvedByEmail',
+          'decisionNote',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.department is string && data.department.size() <= 120 &&
+        data.requestReason is string && data.requestReason.size() <= 500 &&
+        data.role in ['super_admin', 'admin', 'reviewer'] &&
+        data.status in ['pending', 'approved', 'rejected', 'suspended'] &&
+        data.approvedByUid is string && data.approvedByUid.size() <= 128 &&
+        data.approvedByEmail is string && data.approvedByEmail.size() <= 254 &&
+        data.decisionNote is string && data.decisionNote.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminGrant(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'role',
+          'grantedByUid',
+          'grantedByEmail',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'email',
+          'role',
+          'grantedByUid',
+          'grantedByEmail',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.role in ['admin', 'super_admin'] &&
+        isValidId(data.grantedByUid) &&
+        data.grantedByUid == request.auth.uid &&
+        data.grantedByEmail is string && data.grantedByEmail.size() >= 3 && data.grantedByEmail.size() <= 254 &&
+        data.grantedByEmail == request.auth.token.email &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccessInvite(data, inviteId) {
+      return data.keys().hasAll([
+          'inviteId',
+          'email',
+          'assignedRole',
+          'department',
+          'note',
+          'status',
+          'createdByUid',
+          'createdByEmail',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'inviteId',
+          'email',
+          'assignedRole',
+          'department',
+          'note',
+          'status',
+          'createdByUid',
+          'createdByEmail',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.inviteId) &&
+        data.inviteId == inviteId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.assignedRole in ['reviewer', 'admin'] &&
+        data.department is string && data.department.size() <= 120 &&
+        data.note is string && data.note.size() <= 500 &&
+        data.status in ['active', 'claimed', 'revoked'] &&
+        isValidId(data.createdByUid) &&
+        data.createdByEmail is string && data.createdByEmail.size() >= 3 && data.createdByEmail.size() <= 254 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll([
+          'logId',
+          'action',
+          'actorUid',
+          'actorEmail',
+          'actorRole',
+          'targetType',
+          'targetId',
+          'targetLabel',
+          'summary',
+          'metadataText',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'logId',
+          'action',
+          'actorUid',
+          'actorEmail',
+          'actorRole',
+          'targetType',
+          'targetId',
+          'targetLabel',
+          'summary',
+          'metadataText',
+          'createdAt'
+        ]) &&
+        isValidId(data.logId) &&
+        data.logId == logId &&
+        data.action in [
+          'USER_SIGN_IN',
+          'ACCESS_REQUESTED',
+          'USER_APPROVED',
+          'USER_REJECTED',
+          'USER_SUSPENDED',
+          'USER_REACTIVATED',
+          'ROLE_CHANGED',
+          'INVITE_CREATED',
+          'INVITE_REVOKED',
+          'ANALYSIS_RUN_COMPLETED',
+          'FINDING_REVIEWED',
+          'REPORT_PULLED'
+        ] &&
+        isValidId(data.actorUid) &&
+        data.actorUid == request.auth.uid &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 254 &&
+        data.actorEmail == request.auth.token.email &&
+        data.actorRole in ['super_admin', 'admin', 'reviewer', 'pending'] &&
+        data.targetType in ['user', 'invite', 'run', 'finding', 'report', 'session'] &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.targetLabel is string && data.targetLabel.size() >= 1 && data.targetLabel.size() <= 200 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+        data.metadataText is string && data.metadataText.size() <= 1000 &&
+        data.createdAt == request.time;
+    }
+
+    function isValidRunSnapshot(data, runId) {
+      return data.keys().hasAll([
+          'runId',
+          'sourceLabel',
+          'createdByUid',
+          'createdByEmail',
+          'subjectsCount',
+          'labsCount',
+          'adverseEventsCount',
+          'potentialFlags',
+          'highPriority',
+          'mediumPriority',
+          'lowPriority',
+          'reviewedCount',
+          'confirmedCount',
+          'dismissedCount',
+          'needsFollowUpCount',
+          'executiveOverview',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'runId',
+          'sourceLabel',
+          'createdByUid',
+          'createdByEmail',
+          'subjectsCount',
+          'labsCount',
+          'adverseEventsCount',
+          'potentialFlags',
+          'highPriority',
+          'mediumPriority',
+          'lowPriority',
+          'reviewedCount',
+          'confirmedCount',
+          'dismissedCount',
+          'needsFollowUpCount',
+          'executiveOverview',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.runId) &&
+        data.runId == runId &&
+        data.sourceLabel is string && data.sourceLabel.size() >= 1 && data.sourceLabel.size() <= 200 &&
+        isValidId(data.createdByUid) &&
+        data.createdByEmail is string && data.createdByEmail.size() >= 3 && data.createdByEmail.size() <= 254 &&
+        data.subjectsCount is int && data.subjectsCount >= 0 && data.subjectsCount <= 1000000 &&
+        data.labsCount is int && data.labsCount >= 0 && data.labsCount <= 10000000 &&
+        data.adverseEventsCount is int && data.adverseEventsCount >= 0 && data.adverseEventsCount <= 1000000 &&
+        data.potentialFlags is int && data.potentialFlags >= 0 && data.potentialFlags <= 100000 &&
+        data.highPriority is int && data.highPriority >= 0 && data.highPriority <= 100000 &&
+        data.mediumPriority is int && data.mediumPriority >= 0 && data.mediumPriority <= 100000 &&
+        data.lowPriority is int && data.lowPriority >= 0 && data.lowPriority <= 100000 &&
+        data.reviewedCount is int && data.reviewedCount >= 0 && data.reviewedCount <= data.potentialFlags &&
+        data.confirmedCount is int && data.confirmedCount >= 0 && data.confirmedCount <= data.potentialFlags &&
+        data.dismissedCount is int && data.dismissedCount >= 0 && data.dismissedCount <= data.potentialFlags &&
+        data.needsFollowUpCount is int && data.needsFollowUpCount >= 0 && data.needsFollowUpCount <= data.potentialFlags &&
+        data.executiveOverview is string && data.executiveOverview.size() <= 2000 &&
+        data.status in ['completed', 'archived'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection 1: /workspace_users/{userId}
+    // -------------------------------------------------------------------------
+    match /workspace_users/{userId} {
+      // PII Isolation: Only owner or Admin/Super Admin can read profile with email
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+
+      // Self-registration: Non-bootstrap users MUST start as role='reviewer', status='pending'
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidWorkspaceUser(incoming(), userId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (
+            isBootstrapSuperAdmin() &&
+            incoming().role == 'super_admin' &&
+            incoming().status == 'approved'
+          ) || (
+            incoming().role == 'reviewer' &&
+            incoming().status == 'pending' &&
+            incoming().approvedByUid == '' &&
+            incoming().approvedByEmail == '' &&
+            incoming().decisionNote == ''
+          )
+        );
+
+      // Action-Based Tiered Updates (validation helper wraps entire update)
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidWorkspaceUser(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Super Admin can approve, reject, suspend, or promote/demote any user
+          (
+            isSuperAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'role',
+              'status',
+              'approvedByUid',
+              'approvedByEmail',
+              'decisionNote',
+              'department',
+              'updatedAt'
+            ]) &&
+            incoming().approvedByUid == request.auth.uid &&
+            incoming().approvedByEmail == request.auth.token.email
+          ) ||
+          // Tier 2: Admin can approve/reject/suspend ONLY reviewer accounts (never touch admins/super_admins)
+          (
+            isAdmin() &&
+            existing().role == 'reviewer' &&
+            incoming().role == 'reviewer' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'approvedByUid',
+              'approvedByEmail',
+              'decisionNote',
+              'updatedAt'
+            ]) &&
+            incoming().approvedByUid == request.auth.uid &&
+            incoming().approvedByEmail == request.auth.token.email
+          ) ||
+          // Tier 3: User can update own displayName, department, or resubmit requestReason while pending/rejected
+          (
+            isOwner(userId) &&
+            existing().status in ['pending', 'rejected'] &&
+            incoming().role == existing().role &&
+            incoming().status == 'pending' &&
+            incoming().approvedByUid == existing().approvedByUid &&
+            incoming().approvedByEmail == existing().approvedByEmail &&
+            incoming().decisionNote == existing().decisionNote &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'department',
+              'requestReason',
+              'status',
+              'updatedAt'
+            ])
+          )
+        );
+
+      // Never hard-delete workspace user records to preserve governance traceability
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection 2: /admins/{userId} (Master RBAC Privilege Registry)
+    // -------------------------------------------------------------------------
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSuperAdmin();
+
+      allow create: if isSuperAdmin() &&
+        isValidId(userId) &&
+        isValidAdminGrant(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin() &&
+        isValidId(userId) &&
+        isValidAdminGrant(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'role',
+          'grantedByUid',
+          'grantedByEmail',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSuperAdmin() && isValidId(userId) && userId != request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection 3: /access_invites/{inviteId}
+    // -------------------------------------------------------------------------
+    match /access_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(inviteId) &&
+        isValidAccessInvite(incoming(), inviteId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdByEmail == request.auth.token.email &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().assignedRole == 'reviewer' || isSuperAdmin());
+
+      allow update: if isAdmin() &&
+        isValidId(inviteId) &&
+        isValidAccessInvite(incoming(), inviteId) &&
+        incoming().inviteId == existing().inviteId &&
+        incoming().email == existing().email &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdByEmail == existing().createdByEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status == 'active' &&
+        incoming().status in ['claimed', 'revoked'] &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection 4: /audit_logs/{logId} (Immutable Append-Only Ledger)
+    // -------------------------------------------------------------------------
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && (isAdmin() || (isSignedIn() && existing().actorUid == request.auth.uid));
+      allow list: if isSignedIn() && (resource.data.actorUid == request.auth.uid || isAdmin());
+
+      // Red-Team Hardened: actorRole and action MUST match verified RBAC tier
+      allow create: if isSignedIn() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming(), logId) && (
+          (
+            incoming().actorRole == 'super_admin' &&
+            isSuperAdmin()
+          ) || (
+            incoming().actorRole == 'admin' &&
+            isAdmin() &&
+            incoming().action != 'ROLE_CHANGED'
+          ) || (
+            incoming().actorRole == 'reviewer' &&
+            isApprovedUser() &&
+            incoming().action in [
+              'USER_SIGN_IN',
+              'ANALYSIS_RUN_COMPLETED',
+              'FINDING_REVIEWED',
+              'REPORT_PULLED'
+            ]
+          ) || (
+            incoming().actorRole == 'pending' &&
+            incoming().action in ['USER_SIGN_IN', 'ACCESS_REQUESTED']
+          )
+        );
+
+      // Strictly immutable: no updates or deletions ever permitted
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection 5: /run_snapshots/{runId} (Persisted Clinical Quality Reports)
+    // -------------------------------------------------------------------------
+    match /run_snapshots/{runId} {
+      allow get: if isValidId(runId) && (isAdmin() || (isApprovedUser() && existing().createdByUid == request.auth.uid));
+      allow list: if isSignedIn() && (resource.data.createdByUid == request.auth.uid || isAdmin());
+
+      allow create: if isApprovedUser() &&
+        isValidId(runId) &&
+        isValidRunSnapshot(incoming(), runId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdByEmail == request.auth.token.email &&
+        incoming().status == 'completed' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isApprovedUser() &&
+        isValidId(runId) &&
+        isValidRunSnapshot(incoming(), runId) &&
+        incoming().runId == existing().runId &&
+        incoming().sourceLabel == existing().sourceLabel &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdByEmail == existing().createdByEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Admin override (can update review tallies or archive)
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'reviewedCount',
+              'confirmedCount',
+              'dismissedCount',
+              'needsFollowUpCount',
+              'status',
+              'updatedAt'
+            ])
+          ) ||
+          // Creator updating review tallies on non-archived run
+          (
+            existing().createdByUid == request.auth.uid &&
+            existing().status == 'completed' &&
+            incoming().status == 'completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'reviewedCount',
+              'confirmedCount',
+              'dismissedCount',
+              'needsFollowUpCount',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+  }
+}

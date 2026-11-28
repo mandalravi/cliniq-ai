@@ -1,0 +1,481 @@
+{
+  "entities": {
+    "WorkspaceUser": {
+      "title": "WorkspaceUser",
+      "description": "Clinical workspace user profile with RBAC role and Admin/Super Admin approval status.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified Google account email address."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Full display name of the clinical reviewer or administrator."
+        },
+        "department": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Clinical operations unit, site, or QA team."
+        },
+        "requestReason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Justification submitted when requesting workspace access."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["super_admin", "admin", "reviewer"],
+          "description": "Assigned RBAC role in the ClinIQ AI workspace."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "suspended"],
+          "description": "Current approval lifecycle status."
+        },
+        "approvedByUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "UID of the Admin or Super Admin who last updated approval status."
+        },
+        "approvedByEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 254,
+          "description": "Email of the Admin or Super Admin who last updated approval status."
+        },
+        "decisionNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Governance note recorded during approval, rejection, or role change."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the workspace profile was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile or approval update."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "department",
+        "requestReason",
+        "role",
+        "status",
+        "approvedByUid",
+        "approvedByEmail",
+        "decisionNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Trusted privilege lookup document managed strictly by Super Admins to grant admin or super_admin authority.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified email address of the administrator."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "super_admin"],
+          "description": "Elevated privilege tier granted to this user."
+        },
+        "grantedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the Super Admin who issued the grant."
+        },
+        "grantedByEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Email of the Super Admin who issued the grant."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the privilege grant was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest privilege update."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "role",
+        "grantedByUid",
+        "grantedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AccessInvite": {
+      "title": "AccessInvite",
+      "description": "Pre-authorized workspace access invitation created by an Admin or Super Admin.",
+      "type": "object",
+      "properties": {
+        "inviteId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique invitation identifier."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Invited user email address (lowercase)."
+        },
+        "assignedRole": {
+          "type": "string",
+          "enum": ["reviewer", "admin"],
+          "description": "Role pre-assigned when the invited user registers."
+        },
+        "department": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Clinical department or trial site."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Reason or onboarding reference note."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "claimed", "revoked"],
+          "description": "Lifecycle status of the invitation."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the Admin or Super Admin who created the invite."
+        },
+        "createdByEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Email of the Admin or Super Admin who created the invite."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the invite was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the invite was last updated."
+        }
+      },
+      "required": [
+        "inviteId",
+        "email",
+        "assignedRole",
+        "department",
+        "note",
+        "status",
+        "createdByUid",
+        "createdByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Append-only immutable governance and clinical review audit trail entry.",
+      "type": "object",
+      "properties": {
+        "logId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique audit log identifier."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "USER_SIGN_IN",
+            "ACCESS_REQUESTED",
+            "USER_APPROVED",
+            "USER_REJECTED",
+            "USER_SUSPENDED",
+            "USER_REACTIVATED",
+            "ROLE_CHANGED",
+            "INVITE_CREATED",
+            "INVITE_REVOKED",
+            "ANALYSIS_RUN_COMPLETED",
+            "FINDING_REVIEWED",
+            "REPORT_PULLED"
+          ],
+          "description": "Canonical governance or clinical review event type."
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the authenticated actor."
+        },
+        "actorEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified email address of the authenticated actor."
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["super_admin", "admin", "reviewer", "pending"],
+          "description": "Role of the actor when the event occurred."
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["user", "invite", "run", "finding", "report", "session"],
+          "description": "Entity type affected by the action."
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Identifier of the affected record."
+        },
+        "targetLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Human-readable target label such as email or Run ID."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Concise plain-English description of the audited action."
+        },
+        "metadataText": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1000,
+          "description": "Optional structured context summary (never contains secrets or patient PII)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the immutable audit event."
+        }
+      },
+      "required": [
+        "logId",
+        "action",
+        "actorUid",
+        "actorEmail",
+        "actorRole",
+        "targetType",
+        "targetId",
+        "targetLabel",
+        "summary",
+        "metadataText",
+        "createdAt"
+      ]
+    },
+    "RunSnapshot": {
+      "title": "RunSnapshot",
+      "description": "Persisted clinical trial quality run summary enabling cross-session report pulling.",
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Analysis run identifier."
+        },
+        "sourceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Dataset batch label analyzed in this run."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the approved clinical user who executed the run."
+        },
+        "createdByEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Email of the approved clinical user who executed the run."
+        },
+        "subjectsCount": {
+          "type": "integer",
+          "description": "Total subjects analyzed."
+        },
+        "labsCount": {
+          "type": "integer",
+          "description": "Total lab rows analyzed."
+        },
+        "adverseEventsCount": {
+          "type": "integer",
+          "description": "Total adverse events analyzed."
+        },
+        "potentialFlags": {
+          "type": "integer",
+          "description": "Total detected quality flags."
+        },
+        "highPriority": {
+          "type": "integer",
+          "description": "Count of High severity flags."
+        },
+        "mediumPriority": {
+          "type": "integer",
+          "description": "Count of Medium severity flags."
+        },
+        "lowPriority": {
+          "type": "integer",
+          "description": "Count of Low severity flags."
+        },
+        "reviewedCount": {
+          "type": "integer",
+          "description": "Number of flags with a recorded human review decision."
+        },
+        "confirmedCount": {
+          "type": "integer",
+          "description": "Number of flags marked Confirmed."
+        },
+        "dismissedCount": {
+          "type": "integer",
+          "description": "Number of flags marked Dismissed."
+        },
+        "needsFollowUpCount": {
+          "type": "integer",
+          "description": "Number of flags marked Needs follow-up."
+        },
+        "executiveOverview": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2000,
+          "description": "Grounded Gemini 4 executive overview excerpt for the run."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "archived"],
+          "description": "Run lifecycle status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the run snapshot was persisted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when review tallies were last updated."
+        }
+      },
+      "required": [
+        "runId",
+        "sourceLabel",
+        "createdByUid",
+        "createdByEmail",
+        "subjectsCount",
+        "labsCount",
+        "adverseEventsCount",
+        "potentialFlags",
+        "highPriority",
+        "mediumPriority",
+        "lowPriority",
+        "reviewedCount",
+        "confirmedCount",
+        "dismissedCount",
+        "needsFollowUpCount",
+        "executiveOverview",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspace_users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/WorkspaceUser"
+      },
+      "description": "Stores each clinical user's profile, approval status, and role."
+    },
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminGrant"
+      },
+      "description": "Master RBAC authority registry controlled strictly by Super Admins."
+    },
+    "/access_invites/{inviteId}": {
+      "schema": {
+        "$ref": "#/entities/AccessInvite"
+      },
+      "description": "Pre-authorized workspace access invitations managed by Admins and Super Admins."
+    },
+    "/audit_logs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/AuditLogEntry"
+      },
+      "description": "Append-only immutable audit trail for access approvals, role changes, runs, reviews, and report pulls."
+    },
+    "/run_snapshots/{runId}": {
+      "schema": {
+        "$ref": "#/entities/RunSnapshot"
+      },
+      "description": "Persisted clinical quality analysis run metrics and summaries for historical report pulling."
+    }
+  }
+}
